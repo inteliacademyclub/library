@@ -1,0 +1,799 @@
+---
+secao: estudo
+sidebar_position: 2
+sidebar_label: 'Passo a passo: sua API de coleta'
+title: 'Passo a passo: suba a sua própria API de coleta'
+description: 'Guia para cada estudante montar e rodar a sua própria instância da ferramenta de coleta (descobrir perfis, coletar posts e reels, expor tudo por API), com conta dedicada, checkpoint e risco declarado.'
+---
+
+# Passo a Passo: Suba a Sua Própria API de Coleta
+
+<LessonMeta
+  tempo="75 min"
+  etapa="dados"
+  objetivos={[
+    'Montar o ambiente e rodar a descoberta de perfis e a coleta de posts e reels',
+    'Entender o que cada passo retorna e como conferir a qualidade',
+    'Subir a API local (e opcionalmente em Docker) para usar a ferramenta por HTTP',
+    'Registrar a rota e o risco no README, como o case exige',
+  ]}
+  prerequisitos={[
+    {label: 'Coleta de dados: scraping e APIs', to: '/projetos/stone/materiais/coleta-de-dados-scraping-e-apis'},
+    {label: 'Scraping e termos de uso', to: '/aulas/ml-preditivo-e-agentes/formulacao-e-dados/scraping-e-termos-de-uso'},
+  ]}
+/>
+
+A ferramenta tem três peças que se encaixam:
+
+| Peça | Para que serve | Entrada | Saída |
+| :--- | :--- | :--- | :--- |
+| `descobrir.py` | Achar perfis de pequenos negócios por hashtag | Hashtags e filtros | `saida/perfis.csv` |
+| `coletar.py` | Coletar posts e reels | Perfis, links ou o `perfis.csv` | `saida/posts.csv` |
+| `api.py` | Usar as duas peças por HTTP | Requisições JSON | Jobs, perfis e posts em JSON |
+
+:::warning[Leia antes de rodar]
+A ferramenta usa o Instaloader, que **viola os termos do Instagram em algum grau**. O TAPI (seção 4.3) deixa scraping fora do escopo e define que a rota do Instagram é **decidida pela organização do case no kickoff**. Use este guia só dentro do que foi definido lá, com o risco declarado no README. Se a organização indicou dataset ou a Graph API, siga esse caminho.
+
+Regras desta ferramenta:
+- **Cada pessoa sobe a própria instância**, com a própria conta. Não existe servidor compartilhado nem conta compartilhada.
+- **Conta dedicada ao projeto.** Nunca use a conta pessoal nem a de um cliente.
+- **Ao bater no limite, a ferramenta para.** Ela não rotaciona proxy, não cria contas e não contorna bloqueio. Espere e rode de novo.
+:::
+
+---
+
+## Passo 1: pré-requisitos
+
+- Python 3.10 ou mais novo (`python --version`).
+- Uma pasta vazia para o projeto (por exemplo `coleta-ig`). **Você vai criar todos os arquivos no Passo 3**, copiando o código deste guia.
+- Um editor de texto (VS Code, por exemplo).
+- Uma **conta do Instagram dedicada** ao projeto (só a descoberta por hashtag exige login). Prefira uma conta sem dados pessoais.
+
+## Passo 2: ambiente
+
+No PowerShell, dentro da pasta:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+```
+
+A instalação das dependências vem no Passo 4, depois que você criar o `requirements.txt`.
+
+Linux ou macOS: `source .venv/bin/activate` no lugar da segunda linha.
+
+## Passo 3: crie os arquivos do projeto
+
+Dentro da pasta do projeto, crie os seis arquivos abaixo, copiando o conteúdo exatamente. Cada um tem uma função; leia o texto antes do código para saber o que ele faz.
+
+### 3.1 `requirements.txt`: as dependências
+
+```text
+instaloader
+pandas
+python-dotenv
+fastapi
+uvicorn
+```
+
+### 3.2 `.env.example` e `.gitignore`: credenciais e o que nunca vai para o Git
+
+`.env.example`:
+
+```text
+IG_USUARIO=
+IG_SENHA=
+API_KEY=
+```
+
+`.gitignore`:
+
+```text
+.env
+session-*
+saida/
+.venv/
+```
+
+### 3.3 `coletar.py`: coleta posts e reels
+
+Recebe perfis, links ou um CSV de perfis. Para cada post, monta uma linha com as métricas, grava `saida/posts.csv` e `saida/links.txt`, remove duplicados e **para no primeiro limite de requisições**.
+
+```python
+"""Coleta básica de posts e reels PÚBLICOS do Instagram com Instaloader (sem login).
+
+Uso:
+    python coletar.py perfil1 perfil2 --max 30
+    python coletar.py --links https://www.instagram.com/reel/XXXX/ https://www.instagram.com/p/YYYY/
+
+Saída: saida/posts.csv (uma linha por post/reel).
+
+AVISO: Instaloader viola os termos do Instagram em algum grau. Use só com o
+risco declarado e dentro do que a organização do case definiu. Ao bater no
+limite de requisições o script PARA (não tenta contornar). Rode de novo depois.
+"""
+import argparse
+import datetime as dt
+import re
+import sys
+from pathlib import Path
+
+import pandas as pd
+import instaloader
+from instaloader import Post, Profile
+from instaloader.exceptions import (
+    ConnectionException,
+    LoginRequiredException,
+    ProfileNotExistsException,
+    QueryReturnedNotFoundException,
+    TooManyRequestsException,
+)
+
+SAIDA = Path("saida/posts.csv")
+LINKS = Path("saida/links.txt")
+REEL_MAX_S = 90  # corte da heurística; declare no README
+COLUNAS = [
+    "perfil", "seguidores", "post_id", "url", "data_post", "tipo", "eh_video",
+    "duracao_s", "visualizacoes", "curtidas", "comentarios", "legenda",
+    "provavel_reel", "data_coleta", "rota",
+]
+
+L = instaloader.Instaloader(
+    download_pictures=False,
+    download_videos=False,
+    download_video_thumbnails=False,
+    download_geotags=False,
+    download_comments=False,
+    save_metadata=False,
+    compress_json=False,
+    quiet=True,
+)
+
+
+def linha(post: Post, seguidores, agora) -> dict:
+    # typename: GraphImage (foto), GraphVideo (vídeo/reel), GraphSidecar (carrossel)
+    return {
+        "perfil": post.owner_username,
+        "seguidores": seguidores,
+        "post_id": post.shortcode,
+        "url": f"https://www.instagram.com/p/{post.shortcode}/",
+        "data_post": post.date_utc,
+        "tipo": post.typename,
+        "eh_video": post.is_video,
+        "duracao_s": post.video_duration if post.is_video else None,
+        "visualizacoes": post.video_view_count if post.is_video else None,
+        "curtidas": post.likes,
+        "comentarios": post.comments,
+        "legenda": post.caption,
+        # heurística: o Instaloader não distingue reel; vídeo curto é "provável reel"
+        "provavel_reel": bool(post.is_video and (post.video_duration or 0) <= REEL_MAX_S),
+        "data_coleta": agora,
+        "rota": "instaloader",
+    }
+
+
+def coletar_perfil(username: str, max_posts: int) -> list[dict]:
+    perfil = Profile.from_username(L.context, username)
+    if perfil.is_private:
+        print(f"{username}: privado, pulado")
+        return []
+    agora = dt.datetime.now(dt.timezone.utc)
+    linhas = []
+    for i, post in enumerate(perfil.get_posts()):
+        if i >= max_posts:
+            break
+        linhas.append(linha(post, perfil.followers, agora))
+    return linhas
+
+
+def shortcode_de(link: str) -> str:
+    m = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", link)
+    if not m:
+        raise ValueError(f"link não reconhecido: {link}")
+    return m.group(1)
+
+
+def coletar_link(link: str) -> list[dict]:
+    post = Post.from_shortcode(L.context, shortcode_de(link))
+    seguidores = Profile.from_username(L.context, post.owner_username).followers
+    return [linha(post, seguidores, dt.datetime.now(dt.timezone.utc))]
+
+
+def salvar(linhas: list[dict]) -> None:
+    if not linhas:
+        return
+    SAIDA.parent.mkdir(parents=True, exist_ok=True)
+    novo = pd.DataFrame(linhas).reindex(columns=COLUNAS)
+    if SAIDA.exists():
+        novo = pd.concat([pd.read_csv(SAIDA), novo], ignore_index=True)
+    # tira duplicados (mantém a coleta mais recente)
+    novo = novo.drop_duplicates("post_id", keep="last")
+    novo.to_csv(SAIDA, index=False, encoding="utf-8")
+    LINKS.write_text("\n".join(novo["url"].dropna()), encoding="utf-8")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("perfis", nargs="*", help="usernames públicos")
+    ap.add_argument("--arquivo", help="CSV com coluna 'perfil' (ex.: saida/perfis.csv)")
+    ap.add_argument("--links", nargs="*", default=[], help="links de posts/reels")
+    ap.add_argument("--max", type=int, default=30, help="posts por perfil (padrão 30)")
+    args = ap.parse_args()
+    if args.arquivo:
+        args.perfis += pd.read_csv(args.arquivo)["perfil"].dropna().tolist()
+    if not args.perfis and not args.links:
+        ap.error("informe perfis, --arquivo e/ou --links")
+
+    tarefas = [(p, lambda p=p: coletar_perfil(p, args.max)) for p in args.perfis]
+    tarefas += [(l, lambda l=l: coletar_link(l)) for l in args.links]
+
+    for nome, fn in tarefas:
+        try:
+            linhas = fn()
+        except (TooManyRequestsException, ConnectionException) as e:
+            print(f"LIMITE/CONEXÃO em {nome}: {e}\nParando. Espere e rode de novo.")
+            return 1
+        except (ProfileNotExistsException, QueryReturnedNotFoundException):
+            print(f"{nome}: não encontrado")
+            continue
+        except LoginRequiredException:
+            print(f"{nome}: exige login, pulado")
+            continue
+        salvar(linhas)
+        print(f"{nome}: {len(linhas)} registros")
+    print(f"Salvo em {SAIDA}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+### 3.4 `descobrir.py`: descobre perfis por hashtag
+
+Faz login com a conta dedicada, percorre os posts de cada hashtag, avalia os donos e salva só os que passam nos filtros em `saida/perfis.csv`. Mascara e-mail e telefone da bio.
+
+```python
+"""Descobre perfis de pequenos negócios por hashtag e gera perfis.csv.
+
+Uso:
+    python descobrir.py --hashtags confeitariacaseira brechodigital --alvo 40
+    python descobrir.py --hashtags barbearia --alvo 40 --min-seguidores 1000 --max-seguidores 50000
+
+Login: a busca por hashtag normalmente EXIGE login. Use uma conta
+DEDICADA ao projeto (nunca a pessoal nem a de cliente), com as variáveis
+de ambiente IG_USUARIO e IG_SENHA (ou arquivo .env). A sessão é salva em
+session-<usuario>.
+
+Robustez: salva a cada perfil, retoma de onde parou, e PARA ao bater no
+limite. Não rotaciona proxy, não cria contas e não burla bloqueio.
+AVISO: viola os termos do Instagram em algum grau. Declare o risco no README.
+"""
+import argparse
+import datetime as dt
+import os
+import re
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pandas as pd
+import instaloader
+from instaloader import Hashtag, Profile
+from instaloader.exceptions import (
+    ConnectionException,
+    LoginRequiredException,
+    ProfileNotExistsException,
+    QueryReturnedNotFoundException,
+    TooManyRequestsException,
+)
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+SAIDA = Path("saida/perfis.csv")
+COLUNAS = [
+    "perfil", "nome", "bio", "seguidores", "seguindo", "n_posts", "verificado",
+    "conta_comercial", "categoria", "dominio_link", "publico", "nicho",
+    "origem", "data_descoberta",
+]
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+FONE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
+
+L = instaloader.Instaloader(
+    download_pictures=False, download_videos=False, download_video_thumbnails=False,
+    download_geotags=False, download_comments=False, save_metadata=False,
+    compress_json=False, quiet=True,
+)
+
+
+def entrar():
+    usuario, senha = os.getenv("IG_USUARIO"), os.getenv("IG_SENHA")
+    if not usuario:
+        print("Defina IG_USUARIO (conta dedicada ao projeto).")
+        sys.exit(2)
+    sessao = Path(f"session-{usuario}")
+    try:
+        if sessao.exists():
+            L.load_session_from_file(usuario, str(sessao))
+        else:
+            L.login(usuario, senha)
+            L.save_session_to_file(str(sessao))
+    except Exception as e:  # 2FA, desafio, senha errada: pare e resolva manualmente
+        print(f"Falha no login ({type(e).__name__}): {e}\nResolva manualmente; não insista.")
+        sys.exit(2)
+
+
+def limpar(texto: str | None) -> str:
+    """Minimização: remove e-mails e telefones da bio."""
+    t = EMAIL.sub("[email]", texto or "")
+    return FONE.sub("[telefone]", t).replace("\n", " ").strip()
+
+
+def registro(p: Profile, nicho: str, origem: str) -> dict:
+    dominio = urlparse(p.external_url).netloc if p.external_url else None
+    return {
+        "perfil": p.username, "nome": p.full_name, "bio": limpar(p.biography),
+        "seguidores": p.followers, "seguindo": p.followees, "n_posts": p.mediacount,
+        "verificado": p.is_verified, "conta_comercial": p.is_business_account,
+        "categoria": p.business_category_name, "dominio_link": dominio,
+        "publico": not p.is_private, "nicho": nicho, "origem": origem,
+        "data_descoberta": dt.datetime.now(dt.timezone.utc),
+    }
+
+
+def passa(r: dict, a) -> bool:
+    return (
+        r["publico"] and not r["verificado"]
+        and a.min_seguidores <= (r["seguidores"] or 0) <= a.max_seguidores
+        and (r["n_posts"] or 0) >= a.min_posts
+        and (r["conta_comercial"] or not a.so_comerciais)
+    )
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--hashtags", nargs="+", required=True, help="sem o #")
+    ap.add_argument("--alvo", type=int, default=40, help="perfis aprovados desejados")
+    ap.add_argument("--min-seguidores", type=int, default=1000)
+    ap.add_argument("--max-seguidores", type=int, default=50000)
+    ap.add_argument("--min-posts", type=int, default=20)
+    ap.add_argument("--so-comerciais", action="store_true")
+    ap.add_argument("--pausa", type=float, default=8.0, help="segundos entre perfis")
+    a = ap.parse_args()
+
+    entrar()
+    SAIDA.parent.mkdir(parents=True, exist_ok=True)
+    antigos = pd.read_csv(SAIDA) if SAIDA.exists() else pd.DataFrame(columns=COLUNAS)
+    vistos = set(antigos["perfil"])          # já avaliados (aprovados) em rodadas anteriores
+    aprovados = list(antigos.to_dict("records"))
+
+    for tag in a.hashtags:
+        if len(aprovados) >= a.alvo:
+            break
+        print(f"#{tag}")
+        try:
+            for post in Hashtag.from_name(L.context, tag).get_posts():
+                if len(aprovados) >= a.alvo:
+                    break
+                nome = post.owner_username
+                if nome in vistos:
+                    continue
+                vistos.add(nome)
+                try:
+                    r = registro(Profile.from_username(L.context, nome), tag, f"hashtag:{tag}")
+                except (ProfileNotExistsException, QueryReturnedNotFoundException, LoginRequiredException):
+                    continue
+                if passa(r, a):
+                    aprovados.append(r)
+                    pd.DataFrame(aprovados).reindex(columns=COLUNAS).to_csv(SAIDA, index=False, encoding="utf-8")
+                    print(f"  + {nome} ({r['seguidores']} seg.) [{len(aprovados)}/{a.alvo}]")
+                time.sleep(a.pausa)
+        except (TooManyRequestsException, ConnectionException) as e:
+            print(f"LIMITE/CONEXÃO: {e}\nParando. {len(aprovados)} perfis salvos. Rode de novo mais tarde.")
+            return 1
+    print(f"Pronto: {len(aprovados)} perfis em {SAIDA}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+### 3.5 `api.py`: a API
+
+Expõe as duas ferramentas por HTTP, com jobs em segundo plano (um por vez) e chave de API opcional.
+
+```python
+"""API (FastAPI) em cima de descobrir.py e coletar.py.
+
+Modelo de uso: CADA PESSOA/EQUIPE sobe a PRÓPRIA instância (local ou Docker),
+com a PRÓPRIA conta dedicada no .env. A API não recebe nem guarda credenciais
+de terceiros e não existe uma conta compartilhada. Roda um job por vez, para
+respeitar os limites da plataforma (não há paralelismo para "ganhar" volume).
+
+    uvicorn api:app --port 8000      # docs em http://localhost:8000/docs
+
+Opcional: defina API_KEY no .env para exigir o cabeçalho X-API-Key.
+AVISO: a rota usa Instaloader e viola os termos do Instagram em algum grau.
+"""
+import os
+import subprocess
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+import pandas as pd
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+AVISO = (
+    "Rota de scraping (Instaloader): viola os termos do Instagram em algum grau. "
+    "Use só dentro do que a organização do case definiu e declare o risco no README."
+)
+app = FastAPI(title="Coleta Instagram (abstração)", version="0.1", description=AVISO)
+
+SAIDA = Path("saida")
+JOBS: dict[str, dict] = {}
+TRAVA = threading.Lock()          # um job por vez
+
+
+def autorizar(x_api_key: str | None = Header(default=None)):
+    chave = os.getenv("API_KEY")
+    if chave and x_api_key != chave:
+        raise HTTPException(401, "X-API-Key inválida")
+
+
+class Descobrir(BaseModel):
+    hashtags: list[str] = Field(min_length=1, max_length=10)
+    alvo: int = Field(40, ge=1, le=100)
+    min_seguidores: int = 1000
+    max_seguidores: int = 50000
+    min_posts: int = 20
+    so_comerciais: bool = False
+
+
+class Coletar(BaseModel):
+    perfis: list[str] = Field(default_factory=list, max_length=100)
+    links: list[str] = Field(default_factory=list, max_length=100)
+    usar_lista_descoberta: bool = False
+    max_posts: int = Field(30, ge=1, le=100)
+
+
+def _rodar(job_id: str, cmd: list[str]) -> None:
+    with TRAVA:
+        JOBS[job_id]["status"] = "rodando"
+        p = subprocess.run([sys.executable, *cmd], capture_output=True, text=True)
+        JOBS[job_id].update(
+            status="ok" if p.returncode == 0 else ("parou_no_limite" if p.returncode == 1 else "erro"),
+            codigo=p.returncode, log=(p.stdout + p.stderr)[-4000:],
+        )
+
+
+def _enfileirar(cmd: list[str]) -> dict:
+    job_id = uuid.uuid4().hex[:8]
+    JOBS[job_id] = {"id": job_id, "status": "na_fila"}
+    threading.Thread(target=_rodar, args=(job_id, cmd), daemon=True).start()
+    return JOBS[job_id]
+
+
+@app.get("/aviso")
+def aviso():
+    return {"aviso": AVISO}
+
+
+@app.post("/descobrir", dependencies=[Depends(autorizar)])
+def descobrir(b: Descobrir):
+    cmd = ["descobrir.py", "--hashtags", *b.hashtags, "--alvo", str(b.alvo),
+           "--min-seguidores", str(b.min_seguidores), "--max-seguidores", str(b.max_seguidores),
+           "--min-posts", str(b.min_posts)]
+    if b.so_comerciais:
+        cmd.append("--so-comerciais")
+    return _enfileirar(cmd)
+
+
+@app.post("/coletar", dependencies=[Depends(autorizar)])
+def coletar(b: Coletar):
+    if not (b.perfis or b.links or b.usar_lista_descoberta):
+        raise HTTPException(422, "informe perfis, links ou usar_lista_descoberta")
+    cmd = ["coletar.py", *b.perfis, "--max", str(b.max_posts)]
+    if b.links:
+        cmd += ["--links", *b.links]
+    if b.usar_lista_descoberta:
+        cmd += ["--arquivo", str(SAIDA / "perfis.csv")]
+    return _enfileirar(cmd)
+
+
+@app.get("/jobs/{job_id}", dependencies=[Depends(autorizar)])
+def job(job_id: str):
+    if job_id not in JOBS:
+        raise HTTPException(404, "job não encontrado")
+    return JOBS[job_id]
+
+
+def _ler(nome: str, limite: int):
+    arq = SAIDA / nome
+    if not arq.exists():
+        raise HTTPException(404, f"{nome} ainda não existe")
+    df = pd.read_csv(arq).head(limite)
+    return {"total_linhas": len(df), "dados": df.where(df.notna(), None).to_dict("records")}
+
+
+@app.get("/perfis", dependencies=[Depends(autorizar)])
+def perfis(limite: int = 100):
+    return _ler("perfis.csv", limite)
+
+
+@app.get("/posts", dependencies=[Depends(autorizar)])
+def posts(limite: int = 500):
+    return _ler("posts.csv", limite)
+```
+
+### 3.6 `Dockerfile`: opcional
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+EXPOSE 8000
+CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+:::tip[Confira a estrutura]
+No fim, a pasta deve ter: `requirements.txt`, `.env.example`, `.gitignore`, `coletar.py`, `descobrir.py`, `api.py` e `Dockerfile`. Se `python coletar.py --help` falhar mais adiante (Passo 5), há erro de cópia: compare com o guia.
+:::
+
+---
+
+## Passo 4: instalar e configurar as credenciais
+
+Com o venv ativado, instale as dependências:
+
+```powershell
+pip install -r requirements.txt
+```
+
+```powershell
+copy .env.example .env
+```
+
+Edite o `.env` e preencha apenas o necessário:
+
+```text
+IG_USUARIO=conta_dedicada
+IG_SENHA=...
+API_KEY=
+```
+
+O `.env` e os arquivos `session-*` estão no `.gitignore`: **confira antes do primeiro commit** que eles não aparecem no `git status`. Credencial no Git é incidente.
+
+## Passo 5: teste mínimo, com um perfil
+
+Primeiro confirme que os scripts abrem:
+
+```powershell
+python coletar.py --help
+python descobrir.py --help
+```
+
+Antes de qualquer lista, rode **um perfil público** com poucos posts:
+
+```powershell
+python coletar.py nome_de_um_perfil_publico --max 5
+```
+
+Abra `saida/posts.csv`. Para cada linha, confira no navegador que o post existe e que curtidas e comentários batem. Um erro de mapeamento descoberto no perfil 28 custa 28 perfis de limite gasto.
+
+O que cada coluna significa:
+
+| Coluna | Observação |
+| :--- | :--- |
+| `post_id`, `url` | Identificador (shortcode) e link do post |
+| `data_post`, `data_coleta` | A data da coleta é a referência do filtro de 14 dias |
+| `tipo`, `eh_video`, `provavel_reel` | `GraphImage` (foto), `GraphVideo` (vídeo ou reel), `GraphSidecar` (carrossel) |
+| `duracao_s`, `visualizacoes` | Só existem para vídeos |
+| `provavel_reel` | Heurística: vídeo de até 90 segundos. Declare o corte no README |
+| `curtidas`, `comentarios` | Sem login podem vir ocultos ou vazios |
+
+:::info[Reel ou vídeo comum?]
+O Instaloader não separa os dois: ambos chegam como `GraphVideo`. A coluna `provavel_reel` usa a duração (até 90 segundos, ajustável em `REEL_MAX_S`). É uma heurística: declare o corte no README.
+:::
+
+## Passo 6: descobrir perfis
+
+Escolha hashtags de nichos de pequenos negócios (alimentação, beleza, moda, serviços locais):
+
+```powershell
+python descobrir.py --hashtags confeitariacaseira barbearia brechodigital --alvo 40 --so-comerciais
+```
+
+O script avalia os donos dos posts de cada hashtag e **só aprova** perfis que passam nos filtros: públicos, não verificados, entre 1.000 e 50.000 seguidores, com pelo menos 20 posts e, com `--so-comerciais`, contas comerciais. Tudo é ajustável por parâmetro (`--min-seguidores`, `--max-seguidores`, `--min-posts`).
+
+Ele **salva a cada perfil aprovado** e retoma de onde parou. Para minimizar dados pessoais, e-mails e telefones da bio são mascarados e do link externo fica só o domínio.
+
+Saída, `saida/perfis.csv`:
+
+| Coluna | Uso |
+| :--- | :--- |
+| `perfil`, `nome`, `bio` | Identificação pública e pista do nicho |
+| `seguidores`, `seguindo`, `n_posts` | Base da taxa de engajamento e do filtro de volume |
+| `conta_comercial`, `categoria`, `verificado` | Filtros de seleção |
+| `nicho`, `origem`, `data_descoberta` | **Método de amostragem**: vão para o README |
+
+:::warning[A busca por hashtag é o ponto mais frágil]
+Ela costuma exigir login e é a que mais gera bloqueio. Espere algumas dezenas de perfis por rodada, não centenas. Se aparecer "LIMITE/CONEXÃO", o script já salvou o que tinha: espere e rode de novo mais tarde. **Insistir só piora.**
+:::
+
+## Passo 7: coletar posts e reels da lista
+
+```powershell
+python coletar.py --arquivo saida/perfis.csv --max 30
+```
+
+Também funciona com perfis soltos ou links:
+
+```powershell
+python coletar.py perfil1 perfil2 --max 20
+python coletar.py --links https://www.instagram.com/reel/XXXX/ https://www.instagram.com/p/YYYY/
+```
+
+Você **não precisa trazer links**: cada post coletado já vem com a coluna `url`, e a ferramenta também grava `saida/links.txt`, com um link por linha. O modo `--links` serve só para consultar um post específico.
+
+Rodar de novo acrescenta ao CSV e remove duplicados pelo `post_id`. Perfis privados ou inexistentes são pulados.
+
+## Passo 8: checklist de qualidade
+
+Rode antes de categorizar (ajuste o caminho se necessário):
+
+```python
+import pandas as pd
+
+base = pd.read_csv("saida/posts.csv")
+print("posts:", len(base), "| perfis:", base["perfil"].nunique())
+print("duplicados:", base.duplicated("post_id").sum())
+print("sem data:", base["data_post"].isna().sum())
+print("sem seguidores:", (base["seguidores"].fillna(0) <= 0).sum())
+print("curtidas ausentes:", base["curtidas"].isna().sum())
+
+idade = pd.to_datetime(base["data_coleta"], utc=True) - pd.to_datetime(base["data_post"], utc=True)
+print("com menos de 14 dias (saem da base):", (idade < pd.Timedelta(days=14)).sum())
+```
+
+A meta do TAPI é de **2.000 a 5.000 posts de 30 ou mais perfis**. Se faltar volume, prefira mais perfis a mais posts por perfil.
+
+## Passo 9: a API
+
+Para usar a ferramenta por HTTP (ou integrar com o resto do projeto):
+
+```powershell
+uvicorn api:app --port 8000
+```
+
+A documentação interativa abre em `http://localhost:8000/docs`.
+
+| Rota | O que faz |
+| :--- | :--- |
+| `POST /descobrir` | Dispara a descoberta (hashtags, alvo, filtros) |
+| `POST /coletar` | Dispara a coleta (perfis, links ou a lista descoberta) |
+| `GET /jobs/{id}` | Status: `na_fila`, `rodando`, `ok`, `parou_no_limite` ou `erro`, com o log |
+| `GET /perfis` e `GET /posts` | Devolvem os CSVs em JSON |
+| `GET /aviso` | Texto do risco da rota |
+
+Exemplo:
+
+```python
+import httpx, time
+
+base = "http://localhost:8000"
+job = httpx.post(f"{base}/coletar", json={"perfis": ["nome_de_um_perfil"], "max_posts": 5}).json()
+while httpx.get(f"{base}/jobs/{job['id']}").json()["status"] in ("na_fila", "rodando"):
+    time.sleep(3)
+print(httpx.get(f"{base}/jobs/{job['id']}").json())
+print(httpx.get(f"{base}/posts", params={"limite": 10}).json())
+```
+
+Os jobs rodam **um por vez**, de propósito: paralelismo só aumenta o risco de bloqueio. O estado dos jobs fica na memória (reiniciar perde o histórico, mas os CSVs ficam). Com `API_KEY` no `.env`, envie o cabeçalho `X-API-Key`.
+
+## Passo 10: Docker (opcional)
+
+```powershell
+docker build -t coleta-ig .
+docker run -p 8000:8000 --env-file .env -v ${PWD}/saida:/app/saida coleta-ig
+```
+
+O volume mantém `saida/` fora do contêiner. Isso serve para padronizar o ambiente da **sua** instância, não para hospedar um serviço para o grupo todo.
+
+:::warning[Por que não existe uma API única para todo mundo]
+Um servidor central concentraria as credenciais e o scraping de todos numa conta só. O resultado é bloqueio quase certo, risco de termos e responsabilidade de quem hospeda pelo uso alheio. Se o grupo quiser compartilhar algo, compartilhe os **dados já coletados** (CSVs ou Parquet), com a rota e a data registradas.
+:::
+
+## Passo 11: registrar no README
+
+| Item | Exemplo |
+| :--- | :--- |
+| Rota usada | `Instaloader, com conta dedicada para descoberta` |
+| Quem definiu a rota | `Organização do case, no kickoff` |
+| Data da coleta | `2026-11-10` |
+| Volume | `3.200 posts, 34 perfis` |
+| Método de amostragem | `Hashtags: confeitariacaseira, barbearia; filtros: 1k a 50k seguidores, contas comerciais` |
+| Risco assumido | `Scraping; viola os termos do Instagram; limite de requisições` |
+| Limitações | `Curtidas ocultas em 4%; viés de hashtag (contas mais engajadas)` |
+| Plano B | `YouTube Shorts como fonte complementar` |
+
+<NoProjeto titulo="No projeto: o viés da descoberta por hashtag">
+Hashtags favorecem contas que já se esforçam para ser encontradas, ou seja, as mais engajadas. Isso distorce o top 10% da análise. Registre as hashtags usadas e, se possível, complemente a amostra com perfis vindos de outra origem (lista da organização, Google Maps, perfis sugeridos), indicando a `origem` de cada um.
+</NoProjeto>
+
+---
+
+## Erros comuns
+
+:::warning[Armadilhas]
+1. **Pular o teste com um perfil** e descobrir o erro de mapeamento no meio da lista.
+2. **Usar a conta pessoal** para o login.
+3. **Commitar `.env` ou `session-*`.**
+4. **Insistir depois do aviso de limite.** Pare e retome mais tarde.
+5. **Subir a API para o grupo inteiro** com uma conta compartilhada.
+6. **Esquecer a data da coleta** e não conseguir aplicar o filtro de 14 dias.
+7. **Não registrar `origem` e `nicho`** e perder o método de amostragem.
+8. **Esconder o risco no README.**
+:::
+
+<Quiz
+  id="stone-api-coleta"
+  perguntas={[
+    {
+      pergunta: 'Por que cada pessoa sobe a própria instância em vez de usar uma API compartilhada?',
+      opcoes: [
+        {texto: 'Porque o Python não roda em servidor', explicacao: 'Roda. O motivo é outro.'},
+        {texto: 'Para não concentrar credenciais e scraping de todos numa conta só, o que garante bloqueio e espalha o risco', correta: true, explicacao: 'Cada um responde pela própria conta e pelo próprio volume, e o limite de uma instância não derruba as demais.'},
+        {texto: 'Porque a API é paga', explicacao: 'A ferramenta é open source e gratuita.'},
+      ],
+    },
+    {
+      pergunta: 'O que o script deve fazer ao receber o aviso de limite de requisições?',
+      opcoes: [
+        {texto: 'Trocar de proxy e continuar', explicacao: 'Isso é contornar bloqueio e está fora do escopo.'},
+        {texto: 'Parar, manter o que já foi salvo e retomar mais tarde', correta: true, explicacao: 'É o checkpoint com parada no limite que o TAPI pede.'},
+        {texto: 'Repetir a requisição sem pausa até funcionar', explicacao: 'Só piora o bloqueio.'},
+      ],
+    },
+    {
+      pergunta: 'Qual viés a descoberta por hashtag introduz na amostra?',
+      opcoes: [
+        {texto: 'Nenhum, a seleção é aleatória', explicacao: 'Não é aleatória.'},
+        {texto: 'Favorece contas mais engajadas, o que distorce o top 10%', correta: true, explicacao: 'Por isso `origem` e `nicho` devem ser registrados e a amostra complementada por outras origens.'},
+        {texto: 'Favorece só contas privadas', explicacao: 'Contas privadas são descartadas.'},
+      ],
+    },
+  ]}
+/>
+
+:::tip[Exercício]
+1. Rode o Passo 5 com um perfil público e confira três linhas do `posts.csv` com os posts reais no navegador.
+2. Rode a descoberta com uma hashtag e `--alvo 5`, depois a coleta com `--max 10`.
+3. Rode o checklist e escreva as linhas do README (Passo 11) com os seus números reais.
+:::
+
+---
+
+## Resumo
+
+- A ferramenta tem **descobrir, coletar e API**; cada um sobe a **própria instância**, com **conta dedicada**.
+- Use só dentro da **rota definida no kickoff** e com o **risco declarado**.
+- **Teste com um perfil**, salve por perfil, **pare no limite** e retome depois.
+- Rode o **checklist de qualidade** e registre rota, amostragem, viés e plano B no **README**.
+
+## Referências
+
+- [Coleta de dados: scraping e APIs](/projetos/stone/materiais/coleta-de-dados-scraping-e-apis).
+- [Termo de abertura do case Stone](/projetos/stone/tapi): seções 3, 4.3, 5 e 6.4.
+- [Instaloader: documentação](https://instaloader.github.io/).
+- [FastAPI](https://fastapi.tiangolo.com/).

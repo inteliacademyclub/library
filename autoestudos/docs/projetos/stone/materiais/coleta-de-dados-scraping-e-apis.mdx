@@ -1,0 +1,594 @@
+---
+secao: estudo
+sidebar_position: 1
+sidebar_label: 'Coleta de dados: scraping e APIs'
+title: 'Coleta de dados: web scraping e APIs, com guia prático'
+description: 'Como montar a base de posts do case Stone: o mapa das rotas de coleta (Instaloader, instagrapi, serviços de scraping, Graph API e YouTube), o risco de cada uma, uma árvore de decisão e um guia prático com código, checkpoint e checklist de qualidade.'
+---
+
+# Coleta de Dados: Web Scraping e APIs
+
+<LessonMeta
+  tempo="90 min"
+  etapa="dados"
+  objetivos={[
+    'Comparar as rotas de coleta por dados entregues, risco e custo',
+    'Escolher a rota seguindo uma árvore de decisão que começa pelo que é permitido',
+    'Coletar os posts de um perfil, salvar em Parquet e escalar para 30 ou mais perfis com checkpoint',
+    'Rodar um checklist de qualidade e registrar a rota e o risco no README',
+  ]}
+  prerequisitos={[
+    {label: 'Scraping e termos de uso', to: '/aulas/ml-preditivo-e-agentes/formulacao-e-dados/scraping-e-termos-de-uso'},
+    {label: 'Coletando dados de APIs públicas', to: '/aulas/ml-preditivo-e-agentes/formulacao-e-dados/coletando-dados-de-apis-publicas'},
+  ]}
+/>
+
+Tudo no case Stone parte de uma base de posts de micro e pequenos empreendedores, e **a coleta é responsabilidade de cada estudante**. O TAPI pede de 2.000 a 5.000 publicações de pelo menos 30 perfis, só com posts de 14 dias ou mais e com a data de coleta registrada. A base deve estar concluída ao fim da primeira semana. Esta aula mostra as rotas possíveis, o risco de cada uma e, depois, um guia prático para coletar.
+
+:::warning[Scraping do Instagram viola os termos da plataforma em algum grau]
+Instaloader, instagrapi e serviços de scraping acessam dados de um jeito que o Instagram não autoriza. O TAPI (seção 4.3) coloca "coleta por scraping ou por qualquer rota que viole os Termos de Serviço das plataformas" **fora do escopo**, e define que a rota do Instagram é **decidida pela organização do case no kickoff**. Use estas rotas só dentro do que foi definido lá, com o risco declarado no README. Em caso de dúvida, pergunte antes de coletar.
+:::
+
+---
+
+## Regras de coleta
+
+Valem para qualquer rota, e fazem parte da avaliação ("tratamento de limitações, vieses e riscos" e "reprodutibilidade").
+
+- **Só perfis públicos e volume baixo**: o necessário para a amostra, nada além.
+- **Cache e checkpoint desde o início**: salve cada perfil assim que terminar e nunca refaça o que já está salvo. O TAPI pede cache e reenvio com intervalo (backoff).
+- **Ao bater no limite, pare.** Registre onde parou e retome mais tarde. Esta aula **não** ensina a contornar bloqueios.
+- **Nunca use a conta pessoal nem a de um cliente** em ferramentas que exigem login.
+- **Credenciais no `.env`**, que fica no `.gitignore`. Nunca no código nem no Git.
+- **Minimize dados pessoais**: perfis públicos de pessoas continuam sendo dados pessoais (LGPD). Guarde só o necessário e não armazene nome nem texto de comentários de pessoas físicas, ou anonimize.
+- **Registre tudo**: rota, data da coleta, volume e risco.
+
+---
+
+## O mapa das rotas
+
+| Rota | Tipo | O que entrega | Risco | Custo |
+| :--- | :--- | :--- | :--- | :--- |
+| **Dataset fornecido pela organização** | Base pronta | O que a organização incluir | Nenhum com os termos | Zero |
+| **Graph API, Business Discovery** | Oficial | Métricas públicas de **contas profissionais**: seguidores, quantidade de posts e, por post, curtidas, comentários e visualizações | Baixo. Exige conta profissional e app | Zero |
+| **Insights do perfil da Stone** | Oficial | Alcance, salvamentos, compartilhamentos, cliques no link | Nenhum, mas só com autorização da Stone | Zero |
+| **Instaloader** | Open source, sem login | Posts, legenda, data, curtidas, comentários e seguidores de perfis públicos | Viola os termos. Limite de requisições (erro 401 "please wait") | Zero |
+| **instagrapi** | Open source, com login | Mais campos: Reels, comentários, insights | Viola os termos. Risco de bloqueio da conta (`challenge_required`) | Zero |
+| **HikerAPI, Apify, Bright Data, ScrapFly** | Serviço | JSON pronto | Continua sendo scraping. Créditos gratuitos acabam rápido | Créditos |
+| **YouTube Data API v3** | Oficial | Canais do mesmo nicho (Shorts): título, descrição, tags, duração, datas, inscritos, visualizações, curtidas, comentários | Cota diária | Zero |
+
+A Aula 1 também cita o `drawrowfly/instagram-scraper`, **descartado** por estar parado desde 2022.
+
+:::info[Sobre o Business Discovery]
+Pela documentação da Meta, o recurso devolve metadados e métricas de **outras contas profissionais**, como `followers_count`, `media_count` e, por publicação, `like_count`, `comments_count` e `view_count`. Não retorna contas com restrição de idade e não enxerga contas pessoais. Confirme na documentação atual o que a sua conta consegue ver antes de contar com ele.
+:::
+
+---
+
+## A árvore de decisão
+
+Percorra na ordem e pare no primeiro "sim":
+
+1. **A organização definiu uma rota no kickoff?** Use essa e registre as orientações de uso que vieram com ela.
+2. **Existe um dataset fornecido?** Use-o. Coletar por conta própria só complementa.
+3. **O Business Discovery cobre os perfis que você precisa?** É oficial. A limitação é a cobertura só de contas profissionais.
+4. **Nada acima cobre a base?** Use o **YouTube Shorts** como fonte principal e documente que o Instagram ficou limitado. O TAPI já prevê o YouTube como fonte complementar, oficial, gratuita e de maior volume.
+5. **Ainda precisa de uma rota de scraping?** Só com a confirmação da organização do case, com o risco declarado e seguindo as regras acima.
+
+---
+
+# Guia prático
+
+## Passo 0: preparar o projeto
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate    |    Linux/macOS: source .venv/bin/activate
+pip install pandas pyarrow python-dotenv httpx
+```
+
+Crie o `.env` (e coloque `.env` no `.gitignore`) com apenas as chaves da rota que você vai usar:
+
+```text
+IG_USUARIO=
+IG_SENHA=
+IG_USER_ID=
+IG_TOKEN=
+YT_API_KEY=
+```
+
+Estrutura:
+
+```text
+projeto/
+  data/raw/instagram/   # um Parquet por perfil, como saiu da coleta
+  data/raw/youtube/
+  perfis.csv            # coluna "perfil" (e "origem", "faixa")
+  coleta.py
+```
+
+## Passo 1: o núcleo comum a todas as rotas
+
+Toda rota termina no mesmo lugar: **um Parquet por perfil, com as mesmas colunas**. Assim, trocar de rota não muda o resto do projeto.
+
+```python
+import time
+from pathlib import Path
+
+import pandas as pd
+
+COLUNAS = [
+    "plataforma", "perfil", "seguidores", "post_id", "data_post", "tipo",
+    "duracao_s", "visualizacoes", "curtidas", "comentarios", "legenda",
+    "data_coleta", "rota",
+]
+
+
+class LimiteAtingido(Exception):
+    """A rota pediu para parar (limite de requisições, desafio, cota)."""
+
+
+def ja_coletado(raw: Path, perfil: str) -> bool:
+    return (raw / f"{perfil}.parquet").exists()
+
+
+def salvar_perfil(raw: Path, perfil: str, linhas: list[dict]) -> None:
+    raw.mkdir(parents=True, exist_ok=True)
+    # um perfil privado ou sem posts vira um arquivo vazio: fica marcado como feito
+    pd.DataFrame(linhas).reindex(columns=COLUNAS).to_parquet(raw / f"{perfil}.parquet", index=False)
+
+
+def coletar_lista(raw: Path, perfis: list[str], coletor, pausa_s: int = 30) -> None:
+    """Roda `coletor(perfil) -> list[dict]` para cada perfil, com checkpoint.
+
+    Para no primeiro LimiteAtingido. Rode de novo mais tarde: o que já foi
+    salvo é pulado."""
+    for perfil in perfis:
+        if ja_coletado(raw, perfil):
+            continue
+        try:
+            linhas = coletor(perfil)
+        except LimiteAtingido as erro:
+            print(f"Parando em {perfil}: {erro}. Retome mais tarde.")
+            break
+        salvar_perfil(raw, perfil, linhas)
+        print(f"{perfil}: {len(linhas)} posts")
+        time.sleep(pausa_s)
+```
+
+Cada guia abaixo só escreve a função `coletor` da sua rota.
+
+## Passo 2: teste com **um** perfil
+
+Antes de rodar a lista, rode **um perfil**, abra o Parquet e confira a primeira linha com o post real no navegador. Um erro de mapeamento descoberto no perfil 28 custa 28 perfis de limite gasto.
+
+---
+
+## Rota A: Instaloader (sem login)
+
+Biblioteca open source para perfis **públicos**.
+
+```bash
+pip install instaloader
+```
+
+```python
+import datetime as dt
+
+import instaloader
+from instaloader import Profile
+from instaloader.exceptions import (
+    ConnectionException,
+    ProfileNotExistsException,
+    TooManyRequestsException,
+)
+
+L = instaloader.Instaloader(
+    download_pictures=False,
+    download_videos=False,
+    download_video_thumbnails=False,
+    save_metadata=False,
+    compress_json=False,
+    quiet=True,
+)
+
+
+def coletor_instaloader(username: str, max_posts: int = 60) -> list[dict]:
+    try:
+        perfil = Profile.from_username(L.context, username)
+        if perfil.is_private:
+            return []
+        agora = dt.datetime.now(dt.timezone.utc)
+        linhas = []
+        for i, post in enumerate(perfil.get_posts()):
+            if i >= max_posts:
+                break
+            linhas.append({
+                "plataforma": "instagram",
+                "perfil": username,
+                "seguidores": perfil.followers,
+                "post_id": post.shortcode,
+                "data_post": post.date_utc,
+                "tipo": post.typename,            # GraphImage, GraphVideo, GraphSidecar
+                "duracao_s": post.video_duration,
+                "visualizacoes": post.video_view_count,
+                "curtidas": post.likes,
+                "comentarios": post.comments,
+                "legenda": post.caption,
+                "data_coleta": agora,
+                "rota": "instaloader",
+            })
+        return linhas
+    except ProfileNotExistsException:
+        return []
+    except (TooManyRequestsException, ConnectionException) as erro:
+        raise LimiteAtingido(str(erro)) from erro
+```
+
+Rodar:
+
+```python
+perfis = pd.read_csv("perfis.csv")["perfil"].tolist()
+coletar_lista(Path("data/raw/instagram"), perfis, coletor_instaloader)
+```
+
+**Limites conhecidos.** Sem login, o acesso é parcial: `mediacount` pode vir vazio e as curtidas podem vir ocultas. Vídeos (`GraphVideo`) incluem Reels, então diferencie pela duração. Se aparecer "please wait" (401) ou um erro de limite, o código para: **espere e rode de novo**.
+
+---
+
+## Rota B: instagrapi (com login)
+
+Biblioteca open source que usa a API privada do app. Traz mais campos (Reels, comentários), mas exige **login** e tem o maior risco de bloqueio da conta. O próprio README da biblioteca diz que a automação por API privada é frágil e recomenda as APIs oficiais quando elas cobrem o caso.
+
+```bash
+pip install instagrapi
+```
+
+Use a conta que a organização do case indicar para este fim, **nunca a pessoal nem a de um cliente**. Guarde a sessão para evitar logins repetidos.
+
+```python
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from instagrapi import Client
+
+load_dotenv()
+SESSAO = Path("session.json")
+cl = Client()
+if SESSAO.exists():
+    cl.load_settings(SESSAO)
+cl.login(os.environ["IG_USUARIO"], os.environ["IG_SENHA"])
+cl.dump_settings(SESSAO)
+```
+
+```python
+def coletor_instagrapi(username: str, max_posts: int = 60) -> list[dict]:
+    try:
+        uid = cl.user_id_from_username(username)
+        seguidores = cl.user_info(uid).follower_count
+        agora = dt.datetime.now(dt.timezone.utc)
+        linhas = []
+        for m in cl.user_medias(uid, amount=max_posts):
+            # os nomes dos campos mudam entre versões: confira o modelo Media da versão instalada
+            linhas.append({
+                "plataforma": "instagram",
+                "perfil": username,
+                "seguidores": seguidores,
+                "post_id": m.code,
+                "data_post": m.taken_at,
+                "tipo": str(m.media_type),
+                "duracao_s": getattr(m, "video_duration", None),
+                "visualizacoes": getattr(m, "view_count", None),
+                "curtidas": m.like_count,
+                "comentarios": m.comment_count,
+                "legenda": m.caption_text,
+                "data_coleta": agora,
+                "rota": "instagrapi",
+            })
+        return linhas
+    except Exception as erro:  # a biblioteca tem muitas exceções: pare em qualquer uma
+        raise LimiteAtingido(f"{type(erro).__name__}: {erro}") from erro
+```
+
+Imprima um `m` de teste e ajuste o mapeamento antes de rodar a lista. Qualquer erro de login, desafio (`challenge_required`) ou limite **interrompe** a coleta: não tente contornar.
+
+---
+
+## Rota C: serviços (HikerAPI, Apify, Bright Data, ScrapFly)
+
+Entregam JSON pronto, mas continuam sendo scraping e funcionam com créditos. Cada serviço tem endpoint, autenticação e formato próprios, então este guia descreve **o padrão**.
+
+1. **Descubra o custo.** Veja os créditos do plano gratuito e quanto custa um perfil. Calcule perfis × posts × custo. Se não couber, reduza a amostra antes de começar.
+2. **Guarde a resposta bruta.** Salve o JSON exatamente como veio. Se o mapeamento der errado, você corrige sem gastar créditos de novo.
+3. **Mapeie para as colunas.** Escreva `normalizar_servico(json) -> list[dict]` com as chaves de `COLUNAS`.
+
+```python
+import json
+import os
+
+import httpx
+
+BRUTO = Path("data/raw/servico")
+
+
+def coletor_servico(username: str) -> list[dict]:
+    arq = BRUTO / f"{username}.json"
+    if arq.exists():                       # nunca pague duas vezes pelo mesmo perfil
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+    else:
+        # endpoint e autenticação variam: leia a documentação do serviço
+        r = httpx.get(
+            os.environ["SERVICO_URL"],
+            params={"username": username},
+            headers={"Authorization": f"Bearer {os.environ['SERVICO_TOKEN']}"},
+            timeout=60,
+        )
+        if r.status_code in (402, 429):
+            raise LimiteAtingido(f"HTTP {r.status_code}: créditos ou limite")
+        r.raise_for_status()
+        dados = r.json()
+        BRUTO.mkdir(parents=True, exist_ok=True)
+        arq.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+    return normalizar_servico(dados)       # você escreve, conforme o JSON do serviço
+```
+
+Confira os termos e a política de dados do serviço antes de usar.
+
+---
+
+## Rota D: Graph API, Business Discovery (oficial)
+
+Lê métricas públicas de **outras contas profissionais**, a partir da conta profissional do seu app.
+
+**Pré-requisitos.** Um app no Meta for Developers, uma conta profissional do Instagram conectada e um token de acesso. Confira na documentação atual os escopos e a aprovação que o seu caso exige.
+
+```python
+GRAPH = "https://graph.facebook.com/v25.0"
+
+
+def coletor_business_discovery(username: str, limite: int = 50) -> list[dict]:
+    campos = (
+        f"business_discovery.username({username})"
+        "{followers_count,media_count,"
+        f"media.limit({limite})"
+        "{like_count,comments_count,view_count,media_type,caption,timestamp,permalink}}"
+    )
+    r = httpx.get(
+        f"{GRAPH}/{os.environ['IG_USER_ID']}",
+        params={"fields": campos, "access_token": os.environ["IG_TOKEN"]},
+        timeout=60,
+    )
+    if r.status_code in (429, 613) or (r.status_code == 400 and "limit" in r.text.lower()):
+        raise LimiteAtingido(r.text[:200])
+    r.raise_for_status()
+    bd = r.json()["business_discovery"]
+    agora = dt.datetime.now(dt.timezone.utc)
+    return [
+        {
+            "plataforma": "instagram",
+            "perfil": username,
+            "seguidores": bd["followers_count"],
+            "post_id": m["id"],
+            "data_post": m.get("timestamp"),
+            "tipo": m.get("media_type"),
+            "duracao_s": None,
+            "visualizacoes": m.get("view_count"),
+            "curtidas": m.get("like_count"),
+            "comentarios": m.get("comments_count"),
+            "legenda": m.get("caption"),
+            "data_coleta": agora,
+            "rota": "business_discovery",
+        }
+        for m in bd.get("media", {}).get("data", [])
+    ]
+```
+
+A documentação da Meta mostra `followers_count`, `media_count`, `like_count`, `comments_count` e `view_count`. Os campos `caption`, `timestamp`, `media_type` e `permalink` devem constar na referência do endpoint de mídia; se a API recusar algum, remova-o e registre a limitação. **Sem `timestamp` você não consegue aplicar o filtro de 14 dias.** Para mais de 50 posts, use a paginação da resposta, conforme a documentação.
+
+**Limites.** Só enxerga contas profissionais e não retorna contas com restrição de idade: isso é um **viés de seleção** a registrar no README.
+
+---
+
+## Rota E: YouTube Data API v3 (Shorts)
+
+A rota **oficial e estável**, e o plano B se o Instagram ficar limitado.
+
+```bash
+pip install google-api-python-client
+```
+
+Crie uma chave no Google Cloud, ative a YouTube Data API v3 e guarde em `YT_API_KEY`. **Prefira playlists a buscas**: listar a playlist de uploads custa 1 unidade e uma busca custa 100.
+
+```python
+import re
+
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+
+yt = build("youtube", "v3", developerKey=os.environ["YT_API_KEY"])
+
+
+def segundos(iso: str) -> int:
+    m = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso)
+    h, mi, s = (int(x) if x else 0 for x in m.groups())
+    return h * 3600 + mi * 60 + s
+
+
+def coletor_youtube(canal_id: str, max_videos: int = 100) -> list[dict]:
+    try:
+        canal = yt.channels().list(part="contentDetails,statistics", id=canal_id).execute()["items"][0]
+        uploads = canal["contentDetails"]["relatedPlaylists"]["uploads"]
+        inscritos = int(canal["statistics"].get("subscriberCount", 0))
+
+        ids, token = [], None
+        while len(ids) < max_videos:
+            r = yt.playlistItems().list(
+                part="contentDetails", playlistId=uploads, maxResults=50, pageToken=token
+            ).execute()
+            ids += [i["contentDetails"]["videoId"] for i in r["items"]]
+            token = r.get("nextPageToken")
+            if not token:
+                break
+        ids = ids[:max_videos]
+
+        agora = dt.datetime.now(dt.timezone.utc)
+        linhas = []
+        for i in range(0, len(ids), 50):
+            r = yt.videos().list(part="snippet,contentDetails,statistics", id=",".join(ids[i:i + 50])).execute()
+            for v in r["items"]:
+                dur = segundos(v["contentDetails"]["duration"])
+                linhas.append({
+                    "plataforma": "youtube",
+                    "perfil": canal_id,
+                    "seguidores": inscritos,              # inscritos, no YouTube
+                    "post_id": v["id"],
+                    "data_post": v["snippet"]["publishedAt"],
+                    "tipo": "short" if dur <= 180 else "video",   # declare o corte no README
+                    "duracao_s": dur,
+                    "visualizacoes": int(v["statistics"].get("viewCount", 0)),
+                    "curtidas": int(v["statistics"]["likeCount"]) if "likeCount" in v["statistics"] else None,
+                    "comentarios": int(v["statistics"]["commentCount"]) if "commentCount" in v["statistics"] else None,
+                    "legenda": v["snippet"].get("description"),
+                    "data_coleta": agora,
+                    "rota": "youtube_data_api",
+                })
+        return linhas
+    except HttpError as erro:
+        if erro.resp.status in (403, 429):                # cota ou limite
+            raise LimiteAtingido(f"HTTP {erro.resp.status}: cota ou limite") from erro
+        raise
+```
+
+**Identificar Shorts.** A API não tem um campo "é Short". Use a **duração** e declare o corte no README. Shorts podem ter até 3 minutos hoje, então confira o limite vigente antes de fixar o seu.
+
+**Cota.** Para 30 canais com 100 vídeos, a conta é de cerca de 5 unidades por canal (1 de canal, 2 de playlist, 2 de vídeos), ou uns 150 no total. Confira a cota diária do seu projeto no console.
+
+---
+
+## Checklist de qualidade antes de seguir
+
+Rode depois de coletar tudo, antes de categorizar.
+
+```python
+RAW = Path("data/raw")
+base = pd.concat([pd.read_parquet(p) for p in RAW.rglob("*.parquet")], ignore_index=True)
+
+print("posts:", len(base), "| perfis:", base["perfil"].nunique())
+print("duplicados:", base.duplicated(["plataforma", "post_id"]).sum())
+print("sem data:", base["data_post"].isna().sum())
+print("sem seguidores:", (base["seguidores"].fillna(0) <= 0).sum())
+print("curtidas ocultas ou ausentes:", (base["curtidas"].isna() | (base["curtidas"] < 0)).sum())
+print(base.groupby("rota").size())
+
+# só posts com 14 dias ou mais, pela data da coleta
+idade = pd.to_datetime(base["data_coleta"], utc=True) - pd.to_datetime(base["data_post"], utc=True)
+print("com menos de 14 dias (saem da base):", (idade < pd.Timedelta(days=14)).sum())
+```
+
+| Verificação | Aceitável | Se falhar |
+| :--- | :--- | :--- |
+| Volume | 2.000 a 5.000 posts de 30+ perfis | Colete mais perfis antes de mais posts por perfil |
+| Duplicados | Zero | Remova por `plataforma` e `post_id` |
+| Sem data | Zero | O post sai: sem data não há filtro de 14 dias |
+| Curtidas ocultas | Poucas | Marque e exclua do ranking |
+| Menos de 14 dias | Excluídos da análise | Filtre antes de calcular qualquer taxa |
+
+---
+
+## O que registrar no README
+
+| Item | Exemplo |
+| :--- | :--- |
+| Rota usada | `Instaloader, sem login` |
+| Quem definiu a rota | `Organização do case, no kickoff` |
+| Data da coleta | `2026-11-10` |
+| Volume | `3.200 posts, 34 perfis` |
+| Risco assumido | `Rota de scraping; limite de requisições; viola os termos do Instagram` |
+| Limitações | `Sem Reels de 6 perfis; curtidas ocultas em 4%` |
+| Plano B | `YouTube Shorts como fonte complementar` |
+
+<NoProjeto titulo="No projeto: a frase de risco que não pode faltar">
+Quem lê o seu README precisa saber, em uma frase, que a coleta usou uma rota de scraping, quem a autorizou e o que acontece se ela falhar. Esconder isso é o pior caminho: a avaliação valoriza o tratamento de limitações, vieses e riscos, e não penaliza quem os declara.
+</NoProjeto>
+
+---
+
+## Erros comuns
+
+:::warning[Armadilhas de coleta]
+1. **Rodar a lista inteira antes de testar um perfil.** Confira o mapeamento primeiro.
+2. **Salvar só no fim.** Ao bater o limite, você perde tudo. Salve por perfil.
+3. **Insistir depois do limite.** Pare e retome mais tarde.
+4. **Escolher a rota pela conveniência.** A árvore começa pelo que é permitido.
+5. **Usar a conta pessoal** em ferramenta com login.
+6. **Mapear campos sem conferir.** Os nomes mudam entre versões das bibliotecas.
+7. **Esquecer a data da coleta.** Sem ela, o filtro de 14 dias não tem referência.
+8. **Guardar credenciais no código ou no Git**, ou guardar comentários com nomes de pessoas.
+9. **Esconder o risco no README.**
+:::
+
+<Quiz
+  id="stone-coleta"
+  perguntas={[
+    {
+      pergunta: 'Por onde começa a árvore de decisão de rotas?',
+      opcoes: [
+        {texto: 'Pela ferramenta que devolve mais campos', explicacao: 'A árvore começa pelo que é permitido, não pelo que é mais completo.'},
+        {texto: 'Pela rota que a organização do case definiu no kickoff', correta: true, explicacao: 'É a rota padronizada e em conformidade que o TAPI prevê. As rotas de scraping ficam por último.'},
+        {texto: 'Pelo serviço pago com créditos gratuitos', explicacao: 'Continua sendo scraping e não é o primeiro passo.'},
+      ],
+    },
+    {
+      pergunta: 'Por que `coletar_lista` salva cada perfil assim que termina e para no primeiro `LimiteAtingido`?',
+      opcoes: [
+        {texto: 'Para o Parquet ficar menor', explicacao: 'O tamanho não é o motivo.'},
+        {texto: 'Para retomar de onde parou, sem perder o que já foi coletado e sem insistir depois do limite', correta: true, explicacao: 'É o checkpoint por perfil que o TAPI pede, junto com o backoff.'},
+        {texto: 'Para o Instagram não detectar a coleta', explicacao: 'Esta aula não trata de evitar detecção.'},
+      ],
+    },
+    {
+      pergunta: 'Para 30 canais do YouTube, por que usar a playlist de uploads em vez da busca?',
+      opcoes: [
+        {texto: 'A busca não devolve vídeos', explicacao: 'Devolve, mas custa muito mais cota.'},
+        {texto: 'A playlist custa 1 unidade de cota por chamada e a busca custa 100', correta: true, explicacao: 'É a recomendação do TAPI para poupar a cota.'},
+        {texto: 'A playlist dá acesso a vídeos privados', explicacao: 'Não dá. Só vídeos públicos.'},
+      ],
+    },
+  ]}
+/>
+
+:::tip[Exercício: do perfil de teste ao Parquet]
+1. Responda às cinco perguntas da árvore de decisão para o seu caso e escreva em um parágrafo qual rota você usará, quem a definiu e qual é o plano B.
+2. Rode o guia da sua rota em **um** perfil, abra o Parquet e confira a primeira linha com o post real.
+3. Rode o checklist de qualidade e anote o que faltou e como você tratou.
+
+<details>
+<summary>Dica</summary>
+
+Se `visualizacoes` vier vazia para posts de imagem, é esperado: só vídeos têm visualizações. Se vier vazia para vídeos, a rota pode não estar entregando esse campo, e isso é uma limitação a registrar.
+</details>
+:::
+
+---
+
+## Resumo
+
+- A coleta é **sua responsabilidade**, e a rota do Instagram é **definida pela organização no kickoff**.
+- **Scraping viola os termos** em algum grau: só entra com risco declarado e dentro do que foi definido.
+- A árvore de decisão começa pelo permitido: **rota do kickoff, dataset fornecido, Business Discovery e YouTube Shorts**.
+- Todas as rotas terminam em **um Parquet por perfil, com as mesmas colunas**, e o laço comum faz **checkpoint e para no limite**.
+- Teste com **um perfil**, rode o **checklist de qualidade** e registre rota, data, volume, risco e plano B no **README**.
+
+## Referências
+
+- [Termo de abertura do case Stone](/projetos/stone/tapi): seções 3, 4.3, 5 e 6.4.
+- [Scraping e termos de uso](/aulas/ml-preditivo-e-agentes/formulacao-e-dados/scraping-e-termos-de-uso).
+- [Coletando dados de APIs públicas](/aulas/ml-preditivo-e-agentes/formulacao-e-dados/coletando-dados-de-apis-publicas).
+
+## Documentação
+
+- [Instaloader: Python Module](https://instaloader.github.io/as-module.html).
+- [instagrapi](https://github.com/subzeroid/instagrapi): o README alerta que a automação via API privada é frágil e recomenda as APIs oficiais quando cobrem o caso.
+- [Business Discovery (Meta)](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login/business-discovery).
+- [YouTube Data API v3](https://developers.google.com/youtube/v3): playlistItems, videos e cota.
