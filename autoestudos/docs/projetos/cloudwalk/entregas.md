@@ -8,7 +8,7 @@ description: 'As entregas do case CloudWalk, com os repositórios originais, as 
 
 # Entregas da turma
 
-Entregas do **Case CloudWalk**, realizado de 26 de outubro a 25 de novembro de 2026 em parceria entre o **Inteli Academy** e a **CloudWalk**. Dez participantes enviaram a entrega; nove repositórios públicos estão reunidos no repositório central.
+Entregas do **Case CloudWalk**, realizado de 26 de outubro a 25 de novembro de 2026 em parceria entre o **Inteli Academy** e a **CloudWalk**. Dez participantes enviaram a entrega.
 
 - **Repositório central:** [inteliacademyclub/entregas-case-cloudwalk](https://github.com/inteliacademyclub/entregas-case-cloudwalk)
 
@@ -26,8 +26,6 @@ Entregas do **Case CloudWalk**, realizado de 26 de outubro a 25 de novembro de 2
 | Lucas Andrade Silva | [GitHub](https://github.com/Lucas-Andrade-Silva/caseCloudWalk) | [Google Drive](https://drive.google.com/drive/folders/1-tnSsN5Wku_WHWWdQjIAqU_JN-8R897a?usp=sharing) |
 | Pedro Jorge Alves Soares | [GitHub](https://github.com/PedroJorgeSA/cirrus-helpdesk) | [Apresentação](https://claude.ai/artifact/YC6iPBFQe1KVrQziXQXaXF) |
 | Pedro Siqueira | [GitHub](https://github.com/pesiqueiraa/cloudwalk_case) | Não informada |
-
-O repositório de Pedro Jorge Soares estava privado ou indisponível na consolidação e não faz parte do repositório central.
 
 ## Panorama das soluções
 
