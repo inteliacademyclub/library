@@ -1,0 +1,9 @@
+{
+  "label": "CloudWalk",
+  "position": 8,
+  "titulo": "Help desk próprio integrado a agentes de IA",
+  "parceiro": "CloudWalk",
+  "status": "concluido",
+  "periodo": "26 out – 25 nov 2026",
+  "resumo": "Plataforma de help desk AI first, multi-marca e multi-equipe, com filas editáveis pela operação, agente de IA atendendo por webhook, broker e Kafka e handoff humano com contexto."
+}
