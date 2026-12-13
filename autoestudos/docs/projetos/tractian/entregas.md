@@ -8,7 +8,7 @@ description: 'As doze entregas do case TRACTIAN, com os repositórios originais 
 
 # Entregas da turma
 
-Entregas do **Case TRACTIAN**, realizado em setembro de 2026 em parceria entre o **Inteli Academy** e a **TRACTIAN**.
+Entregas do **Case TRACTIAN**, realizado em setembro de 2026 em parceria entre o **Inteli Academy** e a **TRACTIAN**. Doze participantes enviaram a entrega, e os doze repositórios estão reunidos no repositório central.
 
 - **Repositório central:** [inteliacademyclub/entregas-case-tractian](https://github.com/inteliacademyclub/entregas-case-tractian)
 

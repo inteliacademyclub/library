@@ -3,29 +3,29 @@ secao: entregas
 sidebar_position: 1
 sidebar_label: 'Entregas da turma'
 title: 'Entregas da turma'
-description: 'Os dez projetos entregues no case Galaxies, com repositório e vídeo de cada participante e a autoavaliação da turma.'
+description: 'As entregas do case Galaxies, com os repositórios originais, as demonstrações e a autoavaliação da turma.'
 ---
 
 # Entregas da turma
 
-Entregas do **Case Galaxies**, encerrado em 23/10/2026 e feito em parceria entre o **Inteli Academy** e a **Galaxies**. Dez participantes entregaram o repositório do agente preditivo e um vídeo de 5 a 7 minutos explicando o trabalho.
+Entregas do **Case Galaxies**, realizado de 23 de setembro a 23 de outubro de 2026 em parceria entre o **Inteli Academy** e a **Galaxies**. Dez participantes entregaram o repositório do agente preditivo e um vídeo de 5 a 7 minutos explicando o trabalho, e os dez repositórios estão reunidos no repositório central.
 
-- **Repositório central**: [inteliacademyclub/entregas-case-galaxies](https://github.com/inteliacademyclub/entregas-case-galaxies)
+- **Repositório central:** [inteliacademyclub/entregas-case-galaxies](https://github.com/inteliacademyclub/entregas-case-galaxies)
 
 ## Participantes
 
-| Aluno | Repositório | Vídeo |
+| Aluno | Repositório | Demonstração |
 |---|---|---|
-| Fernanda Bezerra | [nandahelena/parallax-ai](https://github.com/nandahelena/parallax-ai) | [Ver](https://youtu.be/YXpe1XwH_Io) |
-| Gabriel Marques | [Gabriel-Marques-tech/Galaxies](https://github.com/Gabriel-Marques-tech/Galaxies) | [Ver](https://youtu.be/8vV72C8hSi8) |
-| Guilherme Marques | [Gui0206/case-galaxies](https://github.com/Gui0206/case-galaxies) | [Ver](https://youtu.be/WjHMj8S_upc) |
-| Guilherme Silva | [gnfes/galaxies-creative-performance-predictor](https://github.com/gnfes/galaxies-creative-performance-predictor) | A enviar |
-| Igor Rodrigues | [igor-rodriguess/case_galaxies](https://github.com/igor-rodriguess/case_galaxies) | [Ver](https://youtu.be/sNCwS0MX6YQ) |
-| Isaac Silva | [Isaacpk1/case_galaxies](https://github.com/Isaacpk1/case_galaxies) | [Ver](https://youtu.be/RmaKvxObIgU) |
-| Leunam Jesus | [leeunam/case-GALAXIES-IA](https://github.com/leeunam/case-GALAXIES-IA) | [Ver](https://youtu.be/9cgeOn-AiH8) |
-| Pedro Melo | [PedroMelo1910/Case-Galaxy](https://github.com/PedroMelo1910/Case-Galaxy) | [Ver](https://youtu.be/HBclJkoHV-M) |
-| Tiago Durigon | [TiagoGardin/Galaxies](https://github.com/TiagoGardin/Galaxies) | [Ver](https://youtu.be/lL0hJqCUNZE) |
-| Vinicius Castiglia | [viniciuscastiglia/case-galaxies](https://github.com/viniciuscastiglia/case-galaxies) | [Ver](https://youtu.be/of-LzR0MYho) |
+| Fernanda Bezerra | [GitHub](https://github.com/nandahelena/parallax-ai) | [YouTube](https://youtu.be/YXpe1XwH_Io) |
+| Gabriel Simões Marques | [GitHub](https://github.com/Gabriel-Marques-tech/Galaxies) | [YouTube](https://youtu.be/8vV72C8hSi8) |
+| Guilherme Holanda Marques | [GitHub](https://github.com/Gui0206/case-galaxies) | [YouTube](https://youtu.be/WjHMj8S_upc) |
+| Guilherme Nunes Fernandes e Silva | [GitHub](https://github.com/gnfes/galaxies-creative-performance-predictor) | Não informada |
+| Igor da Silva Rodrigues | [GitHub](https://github.com/igor-rodriguess/case_galaxies) | [YouTube](https://youtu.be/sNCwS0MX6YQ) |
+| Isaac Nicolas Alves da Silva | [GitHub](https://github.com/Isaacpk1/case_galaxies) | [YouTube](https://youtu.be/RmaKvxObIgU) |
+| Leunam Sousa de Jesus | [GitHub](https://github.com/leeunam/case-GALAXIES-IA) | [YouTube](https://youtu.be/9cgeOn-AiH8) |
+| Pedro Melo | [GitHub](https://github.com/PedroMelo1910/Case-Galaxy) | [YouTube](https://youtu.be/HBclJkoHV-M) |
+| Tiago Gardin Durigon | [GitHub](https://github.com/TiagoGardin/Galaxies) | [YouTube](https://youtu.be/lL0hJqCUNZE) |
+| Vinícius Tavares Castiglia | [GitHub](https://github.com/viniciuscastiglia/case-galaxies) | [YouTube](https://youtu.be/of-LzR0MYho) |
 
 ## Autoavaliação da turma
 
